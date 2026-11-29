@@ -4,8 +4,8 @@
 [![license](https://img.shields.io/github/license/FoolishWiser/bili-lite)](LICENSE)
 [![stars](https://img.shields.io/github/stars/FoolishWiser/bili-lite)](https://github.com/FoolishWiser/bili-lite/stargazers)
 
-**下载**：[绿色版 bili-lite.exe](https://github.com/FoolishWiser/bili-lite/releases/download/v0.1.0/bili-lite.exe) ·
-[安装包](https://github.com/FoolishWiser/bili-lite/releases/download/v0.1.0/bili-lite_0.1.0_x64-setup.exe) ·
+**下载**：[绿色版 bili-lite.exe](https://github.com/FoolishWiser/bili-lite/releases/latest/download/bili-lite.exe) ·
+[安装包](https://github.com/FoolishWiser/bili-lite/releases/latest/download/bili-lite_0.1.1_x64-setup.exe) ·
 [全部 release](https://github.com/FoolishWiser/bili-lite/releases/latest)
 
 > 机房 / 弱网环境专用。应用只做三件事：**抓取、校验、复制链接**。播放交给浏览器或神马代理中间页。
