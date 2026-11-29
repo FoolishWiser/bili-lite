@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>bili-lite · B站低网速播放助手</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="logo">▶</span>
+    <div>
+      <h1>bili-lite</h1>
+      <p>BV 号 / UP 主名字 / 关键词 / owner/repo · 所有按钮只把链接复制到剪贴板</p>
+    </div>
+  </div>
+  <div class="search">
+    <input id="entry" type="text" spellcheck="false" autocomplete="off"
+           placeholder="BV1YPgh6TEWH　或　子文又饿了　或　美国盒饭　或　tauri-apps/tauri">
+    <select id="limit" title="校验条数">
+      <option value="5">5 条</option>
+      <option value="8" selected>8 条</option>
+      <option value="12">12 条</option>
+    </select>
+    <select id="source" title="数据源">
+      <option value="auto" selected>自动</option>
+      <option value="bili">B站</option>
+      <option value="gh">GitHub</option>
+    </select>
+    <button id="go" class="primary">搜索 / 校验</button>
+  </div>
+</header>
+
+<section class="statusbar">
+  <div id="meta" class="meta">待命中。输入内容后按回车。</div>
+  <div class="batch" id="batch" hidden>
+    <button class="ghost" id="copyAllSm">复制全部神马链接</button>
+    <button class="ghost" id="copyAllDirect">复制全部直链</button>
+  </div>
+</section>
+<div id="progress" class="progress" hidden><i></i></div>
+<div id="banner" class="banner" hidden></div>
+
+<main id="grid" class="grid"></main>
+
+<div id="toast" class="toast" hidden></div>
+
+<div id="fallback" class="modal" hidden>
+  <div class="modal-box">
+    <h2>自动复制失败</h2>
+    <p>请按 Ctrl+C 手动复制下面的链接：</p>
+    <textarea id="fallbackText" readonly rows="3"></textarea>
+    <div class="modal-actions"><button id="fallbackClose" class="primary">关闭</button></div>
+  </div>
+</div>
+
+<footer class="foot">
+  <span>神马链接由 BV 号 md5 离线推导，是否收录打开即知</span>
+  <span>UP 名自动识别；只搜关键词请写 kw:</span>
+  <span>未登录单文件直链固定 360P</span>
+  <span id="ver">0.1.0</span>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
