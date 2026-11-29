@@ -236,31 +236,44 @@ async fn resolve_github(query: &str, limit: usize) -> Result<Value, String> {
 }
 
 /// 找到 UP 主后：只给 TA 的投稿，不再偷偷退化成关键词搜索。
-async fn resolve_up(user: &bili::User, limit: usize, cache: &Cache) -> Result<Value, String> {
-    let items = bili::up_videos(&user.name, limit)
-        .await
-        .map_err(|e| e.to_string())?;
-    if items.is_empty() {
+/// 名字完全相同的可能是个没有投稿的小号（实测输入「子文」会撞上粉丝 5 的同名号），
+/// 所以第一个候选没有稿件时继续试下一个，最多试 3 个。
+async fn resolve_up_candidates(
+    candidates: &[bili::User],
+    query: &str,
+    limit: usize,
+    cache: &Cache,
+) -> Result<Value, String> {
+    let mut tried: Vec<String> = Vec::new();
+    for user in candidates.iter().take(3) {
+        tried.push(format!("「{}」（mid {}，粉丝 {}）", user.name, user.mid, user.fans));
+        let items = bili::up_videos(&user.name, limit)
+            .await
+            .map_err(|e| e.to_string())?;
+        if items.is_empty() {
+            continue;
+        }
+        let cards = build_cards(items, limit, cache).await;
         return Ok(json!({
             "mode": "up",
             "keyword": user.name,
             "user": user_json(user),
-            "cards": Vec::<Value>::new(),
+            "cards": cards,
             "repos": Vec::<Value>::new(),
-            "errors": [format!(
-                "「{}」（mid {}）名下没搜到视频投稿：可能只发动态/专栏，或者把输入改成关键词（前面加 kw:）",
-                user.name, user.mid
-            )],
+            "errors": Vec::<String>::new(),
         }));
     }
-    let cards = build_cards(items, limit, cache).await;
+    let head = candidates.first();
     Ok(json!({
         "mode": "up",
-        "keyword": user.name,
-        "user": user_json(user),
-        "cards": cards,
+        "keyword": head.map(|u| u.name.clone()).unwrap_or_else(|| query.to_string()),
+        "user": head.map(user_json).unwrap_or(Value::Null),
+        "cards": Vec::<Value>::new(),
         "repos": Vec::<Value>::new(),
-        "errors": Vec::<String>::new(),
+        "errors": [format!(
+            "{}名下都没搜到视频投稿：可能只发动态/专栏，或者把输入改成关键词（前面加 kw:）",
+            if tried.is_empty() { format!("「{}」", query) } else { tried.join("、") }
+        )],
     }))
 }
 
@@ -328,30 +341,86 @@ pub async fn resolve(
     }
 
     let users = bili::search_users(&query).await.map_err(|e| e.to_string())?;
-    let mut best: Option<(i32, bili::User)> = None;
-    for user in users {
-        let score = bili::name_score(&query, &user.name);
-        if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
-            best = Some((score, user));
-        }
-    }
+    // 名字分 + 人气分：只看名字会被「同名小号」骗（实测「子文」排第一的是粉丝 5、0 视频的同名号），
+    // 叠加粉丝量级（每 10 倍 +10 分，上限 +60）之后大 UP 主才能排上来。
+    let adjust = |score: i32, fans: i64| -> i32 {
+        let decades = ((fans.max(0) as f64 + 1.0).log10() * 10.0) as i32;
+        score + decades.clamp(0, 60)
+    };
+    let mut ranked: Vec<(i32, bili::User)> = users
+        .into_iter()
+        .filter(|user| user.videos > 0)
+        .map(|user| (adjust(bili::name_score(&query, &user.name), user.fans), user))
+        .filter(|(score, _)| *score >= 500)
+        .collect();
+    // 同分时粉丝多的优先（同名小号 vs 大 UP 主），再往后依次尝试
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.fans.cmp(&a.1.fans)));
+    ranked.truncate(4);
+    let best = ranked.first().cloned();
 
     if force_up {
-        match best.as_ref().filter(|(s, _)| *s >= 600) {
-            Some((_, user)) => return resolve_up(user, limit, &cache).await,
-            None => {
-                return Err(format!(
-                    "没找到叫「{}」的 UP 主（B 站用户搜索没有结果），可以去掉 up: 按关键词搜",
-                    query
-                ))
-            }
+        let strong: Vec<bili::User> = ranked
+            .iter()
+            .filter(|(score, _)| *score >= 600)
+            .map(|(_, user)| user.clone())
+            .collect();
+        if strong.is_empty() {
+            return Err(format!(
+                "没找到叫「{}」的 UP 主（B 站用户搜索没有结果），可以去掉 up: 按关键词搜",
+                query
+            ));
         }
+        return resolve_up_candidates(&strong, &query, limit, &cache).await;
     }
 
-    if let Some((score, user)) = best.as_ref() {
-        // 名字能对上（完全相同或互相包含）就直接按 UP 主处理
-        if *score >= 720 {
-            return resolve_up(user, limit, &cache).await;
+    let strong: Vec<bili::User> = ranked
+        .iter()
+        .filter(|(score, _)| *score >= 720)
+        .map(|(_, user)| user.clone())
+        .collect();
+    if !strong.is_empty() {
+        // 名字能对上不等于用户想找 UP 主：「盒饭」会匹配到「小马盒饭」，但用户显然是想搜视频。
+        // 这里用一次「最热」视频搜索做判定：UP 主的名字搜出来几乎全是 TA 自己的稿件
+        // （实测 小潮院长 41/42、子文 40/42），而「盒饭」这种关键词的作者五花八门（最高 12/42 且不是候选）。
+        let normalized = bili::normalize_name(&query);
+        let exact = strong
+            .iter()
+            .any(|user| bili::normalize_name(&user.name) == normalized);
+        let mut pick: Option<bili::User> = if exact { Some(strong[0].clone()) } else { None };
+        if pick.is_none() {
+            if let Ok(items) = bili::search_videos_page(&query, "click", 1, 42).await {
+                let total = items.len();
+                let mut counts: Vec<(usize, bili::User)> = strong
+                    .iter()
+                    .map(|user| {
+                        let target = bili::normalize_name(&user.name);
+                        let hits = items
+                            .iter()
+                            .filter(|item| bili::normalize_name(&item.author) == target)
+                            .count();
+                        (hits, user.clone())
+                    })
+                    .collect();
+                counts.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.fans.cmp(&a.1.fans)));
+                if let Some((hits, user)) = counts.into_iter().next() {
+                    // 一半以上的结果都是同一个候选 UP 主 → 认为这是 UP 主的名字
+                    if total >= 6 && hits * 2 >= total {
+                        pick = Some(user);
+                    }
+                }
+            }
+        }
+        if let Some(user) = pick {
+            let ordered: Vec<bili::User> = std::iter::once(user)
+                .chain(strong.into_iter())
+                .collect();
+            let mut dedup: Vec<bili::User> = Vec::new();
+            for candidate in ordered {
+                if dedup.iter().all(|u| u.mid != candidate.mid) {
+                    dedup.push(candidate);
+                }
+            }
+            return resolve_up_candidates(&dedup, &query, limit, &cache).await;
         }
     }
 
@@ -366,7 +435,9 @@ pub async fn resolve(
         errors.push("没有搜到视频，换个关键词试试".to_string());
     }
     if let Some((score, user)) = best.as_ref() {
-        if *score >= 500 {
+        // 关键词搜出来时顺手提一句同名 UP 主，但只对「名字对得上且不是小号」的候选提示，
+        // 免得「盒饭」这种词被一个叫「小马盒饭」的 UP 主刷屏。
+        if *score >= 800 && user.fans >= 10000 {
             errors.push(format!(
                 "提示：B 站有个 UP 主叫「{}」（mid {}，粉丝 {}）—— 想只看 TA 的投稿就输入 up:{}",
                 user.name, user.mid, user.fans, user.name

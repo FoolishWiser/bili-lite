@@ -492,35 +492,48 @@ pub fn name_score(query: &str, name: &str) -> i32 {
     }
 }
 
-/// 取某个 UP 的投稿：B 站 space 接口有风控，这里用「搜视频 + 按作者过滤」。
+/// 取某个 UP 的投稿：B 站 space 接口有风控（412 / -352），这里用「搜视频 + 按作者过滤」。
+/// 排序按 click(最热) → totalrank(综合) → pubdate(最新) 依次尝试：
+/// 热门 UP 的稿件在 pubdate 下会被「提到 TA 的小号」挤出前几页（实测 小潮院长 pubdate 前 4 页 0 条命中、click 第 1 页 41/42 命中）。
 pub async fn up_videos(name: &str, limit: usize) -> Result<Vec<SearchItem>, BiliError> {
     let mut out: Vec<SearchItem> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let target = normalize_name(name);
-    for page in 1..=4u32 {
-        let items = search_videos_page(name, "pubdate", page, 42).await?;
-        if items.is_empty() {
-            break;
-        }
-        let mut added = 0usize;
-        for item in items {
-            if normalize_name(&item.author) != target {
-                continue;
+    for order in ["click", "totalrank", "pubdate"] {
+        let mut blank_pages = 0u32;
+        for page in 1..=3u32 {
+            let items = search_videos_page(name, order, page, 42).await?;
+            if items.is_empty() {
+                break;
             }
-            if !seen.insert(item.bvid.clone()) {
-                continue;
+            let mut added = 0usize;
+            for item in items {
+                if normalize_name(&item.author) != target {
+                    continue;
+                }
+                if !seen.insert(item.bvid.clone()) {
+                    continue;
+                }
+                out.push(item);
+                added += 1;
+                if out.len() >= limit {
+                    out.truncate(limit);
+                    return Ok(out);
+                }
             }
-            out.push(item);
-            added += 1;
-            if out.len() >= limit {
-                return Ok(out);
+            if added == 0 {
+                blank_pages += 1;
+                // 连续两页都没有 TA 的稿件，这个排序下已经没有更多了
+                if blank_pages >= 2 {
+                    break;
+                }
+            } else {
+                blank_pages = 0;
             }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
-        // 整页都是别人的视频，说明关键词搜索已经跑到无关结果，收手
-        if added == 0 && page >= 2 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
+    out.truncate(limit);
     Ok(out)
 }

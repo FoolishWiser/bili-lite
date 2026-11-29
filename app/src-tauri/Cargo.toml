@@ -1,6 +1,6 @@
 [package]
 name = "bili-lite"
-version = "0.1.0"
+version = "0.1.1"
 description = "B站低网速播放助手 · 复制链接优先"
 authors = ["bili-lite"]
 edition = "2021"
