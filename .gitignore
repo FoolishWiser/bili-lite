@@ -8,6 +8,7 @@ node_modules/
 
 # 构建与发布产物
 /dist/
+/dist-bundled/
 *.zip
 *.msi
 *.nsis.zip

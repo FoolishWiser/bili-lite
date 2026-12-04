@@ -1,355 +1,490 @@
-const invoke = (window.__TAURI__ && window.__TAURI__.core) ? window.__TAURI__.core.invoke : null;
-
+/* bili-lite 前端：三栏搜索 + 懒校验 + 应用内播放（所有按钮只复制） */
+const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
-const state = { cards: [], repos: [], mode: "keyword", busy: false };
 
 const els = {
-  entry: $("entry"), limit: $("limit"), source: $("source"), go: $("go"),
-  meta: $("meta"), batch: $("batch"), progress: $("progress"),
-  banner: $("banner"), grid: $("grid"), toast: $("toast"),
-  copyAllSm: $("copyAllSm"), copyAllDirect: $("copyAllDirect"),
-  fallback: $("fallback"), fallbackText: $("fallbackText"), fallbackClose: $("fallbackClose"),
+  tabs: $("tabs"),
+  entry: $("entry"),
+  order: $("order"),
+  limit: $("limit"),
+  go: $("go"),
+  meta: $("meta"),
+  errors: $("errors"),
+  cands: $("cands"),
+  grid: $("grid"),
+  cookie: $("cookie"),
+  refreshCookie: $("refresh-cookie"),
+  player: $("player"),
+  video: $("video"),
+  page: $("page"),
+  ptitle: document.querySelector("#player .ptitle"),
+  pmeta: document.querySelector("#player .pmeta"),
+  pHint: $("p-hint"),
+  pClose: $("p-close"),
+  pSm: $("p-sm"),
+  pCopyDurl: $("p-copy-durl"),
+  pCopySm: $("p-copy-sm"),
+  pReload: $("p-reload"),
+  fallback: $("fallback"),
+  fallbackText: $("fallback-text"),
+  fallbackClose: $("fallback-close"),
 };
 
-function fmtDur(sec) {
-  sec = Math.max(0, Math.round(sec || 0));
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  const p = (n) => String(n).padStart(2, "0");
-  return h > 0 ? h + ":" + p(m) + ":" + p(s) : m + ":" + p(s);
-}
-function fmtDate(ts) {
-  if (!ts) return "";
-  const d = new Date(ts * 1000);
-  const p = (n) => String(n).padStart(2, "0");
-  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
-}
-function fmtSize(bytes) {
-  if (!bytes) return "";
-  return (bytes / 1024 / 1024).toFixed(1) + " MB";
-}
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-function toast(msg) {
-  els.toast.textContent = msg;
-  els.toast.hidden = false;
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => { els.toast.hidden = true; }, 1900);
-}
-function banner(msg) {
-  els.banner.textContent = msg;
-  els.banner.hidden = !msg;
-}
-function showFallback(text) {
-  els.fallbackText.value = text;
-  els.fallback.hidden = false;
-  els.fallbackText.focus();
-  els.fallbackText.select();
-}
+const QUALITY = { 16: "360P", 32: "480P", 64: "720P", 74: "720P60", 80: "1080P", 112: "1080P+", 116: "1080P60", 120: "4K", 125: "HDR", 126: "杜比", 127: "8K" };
 
-async function copy(text, label, button) {
-  if (!text) { toast("这条没有可复制的链接"); return; }
-  let ok = false;
-  try {
-    if (!invoke) throw new Error("no tauri bridge");
-    await invoke("copy_text", { text });
-    ok = true;
-  } catch (err) {
-    ok = legacyCopy(text);
-    if (!ok) { showFallback(text); toast("自动复制失败，请手动 Ctrl+C"); return; }
-  }
-  if (ok) {
-    toast("已复制 " + label);
-    if (button) {
-      const original = button.dataset.label || button.textContent;
-      button.dataset.label = original;
-      button.textContent = "✓ 已复制";
-      button.classList.add("done");
-      setTimeout(() => {
-        button.textContent = original;
-        button.classList.remove("done");
-      }, 1200);
-    }
-  }
-}
-function legacyCopy(text) {
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(area);
-    return ok;
-  } catch (e) { return false; }
-}
+const state = {
+  tab: "default",
+  busy: false,
+  mode: "",
+  items: [],
+  cards: new Map(),
+  player: { bvid: "", title: "", author: "", smUrl: "", play: null, pages: [] },
+};
 
-function playerUrl(bvid, page) {
-  return "https://player.bilibili.com/player.html?bvid=" + bvid + "&page=" + page +
-    "&autoplay=1&danmaku=0&high_quality=1";
-}
-function pageUrl(bvid, page) {
-  return "https://www.bilibili.com/video/" + bvid + "/?p=" + page;
-}
-
-function chip(text, kind) { return el("span", "chip" + (kind ? " " + kind : ""), text); }
-
-function buildCard(card) {
-  const node = el("article", "card");
-  node.dataset.bvid = card.bvid;
-
-  const thumb = el("div", "thumb");
-  if (card.pic) {
-    const im = el("img", "cover");
-    im.referrerPolicy = "no-referrer";
-    im.loading = "lazy";
-    im.alt = "";
-    im.addEventListener("error", () => { im.remove(); thumb.appendChild(el("div", "ph", "▶")); });
-    im.src = card.pic;
-    thumb.appendChild(im);
-  } else {
-    thumb.appendChild(el("div", "ph", "▶"));
-  }
-  if (card.duration) thumb.appendChild(el("span", "dur", fmtDur(card.duration)));
-  node.appendChild(thumb);
-
-  const body = el("div", "body");
-  body.appendChild(el("div", "title", card.title || card.bvid));
-  const sub = el("div", "sub");
-  if (card.author) sub.appendChild(el("span", "", card.author));
-  if (card.pubdate) sub.appendChild(el("span", "", fmtDate(card.pubdate)));
-  sub.appendChild(el("span", "", card.bvid));
-  body.appendChild(sub);
-
-  const chips = el("div", "chips");
-  if (card.play && card.play.available) {
-    chips.appendChild(chip("直链 " + (card.play.quality ? (card.play.quality === 16 ? "360P" : card.play.quality) : "360P") +
-      (card.play.size ? " · " + fmtSize(card.play.size) : ""), "ok"));
-  } else {
-    chips.appendChild(chip("直链不可用", "bad"));
-  }
-  if (card.pages && card.pages.length > 1) chips.appendChild(chip("多P · " + card.pages.length + " P", "warn"));
-  if (card.smP1Only) chips.appendChild(chip("神马仅 P1 可推导", "warn"));
-  if (card.errors && card.errors.length) {
-    chips.appendChild(chip(card.errors[0], "bad"));
-    chips.title = card.errors.join("\n");
-  }
-  body.appendChild(chips);
-  node.appendChild(body);
-
-  let currentPage = 1;
-  let currentPlay = card.play;
-
-  if (card.pages && card.pages.length > 1) {
-    const wrap = el("div", "partsel");
-    wrap.appendChild(el("span", "", "分P："));
-    const select = el("select");
-    card.pages.forEach((p, i) => {
-      const opt = el("option", "", "P" + (p.page || i + 1) + " " + (p.part || "").slice(0, 18));
-      opt.value = String(i);
-      select.appendChild(opt);
-    });
-    select.addEventListener("change", async () => {
-      const page = card.pages[Number(select.value)];
-      currentPage = page.page || Number(select.value) + 1;
-      select.disabled = true;
-      try {
-        currentPlay = await invoke("play_url", { bvid: card.bvid, cid: page.cid });
-        directBtn.classList.toggle("off", !(currentPlay && currentPlay.available));
-        toast("已切到 P" + currentPage + (currentPlay.available ? "，直链就绪" : "，该 P 无单文件直链"));
-      } catch (err) {
-        currentPlay = null;
-        directBtn.classList.add("off");
-        toast("切换失败：" + err);
-      } finally {
-        select.disabled = false;
-      }
-    });
-    wrap.appendChild(select);
-    node.appendChild(wrap);
-  }
-
-  const acts = el("div", "acts");
-  const smBtn = el("button", "main", "复制神马链接");
-  smBtn.addEventListener("click", () => copy(card.smUrl, "神马链接", smBtn));
-  acts.appendChild(smBtn);
-
-  const directBtn = el("button", "", "复制直链");
-  if (!(card.play && card.play.available)) directBtn.classList.add("off");
-  directBtn.addEventListener("click", () => {
-    const url = currentPlay && currentPlay.available ? currentPlay.url : "";
-    if (!url) { toast("这条没有单文件直链，试试神马或纯净播放器"); return; }
-    copy(url, "直链", directBtn);
-  });
-  acts.appendChild(directBtn);
-
-  const playerBtn = el("button", "", "复制纯净播放器");
-  playerBtn.addEventListener("click", () => copy(playerUrl(card.bvid, currentPage), "纯净播放器链接", playerBtn));
-  acts.appendChild(playerBtn);
-
-  const pageBtn = el("button", "", "复制原页");
-  pageBtn.addEventListener("click", () => copy(pageUrl(card.bvid, currentPage), "原页链接", pageBtn));
-  acts.appendChild(pageBtn);
-
-  const bvBtn = el("button", "", "复制 BV");
-  bvBtn.addEventListener("click", () => copy(card.bvid, "BV 号", bvBtn));
-  acts.appendChild(bvBtn);
-
-  node.appendChild(acts);
-  return node;
+function fmtDuration(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const m = Math.floor(s / 60);
+  const r = Math.floor(s % 60);
+  return m + ":" + String(r).padStart(2, "0");
 }
 
 function fmtCount(n) {
-  if (!n) return "0";
-  if (n >= 10000) return (n / 1000).toFixed(0) + "k";
-  return String(n);
+  const v = Number(n) || 0;
+  if (v >= 100000000) return (v / 100000000).toFixed(1) + " 亿";
+  if (v >= 10000) return (v / 10000).toFixed(1) + " 万";
+  return String(v);
 }
 
-function buildRepoCard(repo) {
-  const node = el("article", "card gh");
-  const body = el("div", "body gh-body");
-  const head = el("div", "gh-head");
-  head.appendChild(el("span", "gh-owner", (repo.ownerLogin || "") + " /"));
-  head.appendChild(el("span", "gh-name", repo.name || repo.fullName || ""));
-  body.appendChild(head);
-  if (repo.description) body.appendChild(el("div", "gh-desc", repo.description));
+function fmtDate(ts) {
+  const v = Number(ts) || 0;
+  if (!v) return "";
+  const d = new Date(v * 1000);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
 
-  const chips = el("div", "chips");
-  chips.appendChild(chip("★ " + fmtCount(repo.stars), "ok"));
-  if (repo.forks) chips.appendChild(chip("⑂ " + fmtCount(repo.forks)));
-  if (repo.language) chips.appendChild(chip(repo.language));
-  if (repo.pushedAt) chips.appendChild(chip("更新 " + repo.pushedAt));
-  if (repo.branch) chips.appendChild(chip("分支 " + repo.branch));
-  body.appendChild(chips);
-  node.appendChild(body);
+function fmtMB(bytes) {
+  const v = Number(bytes) || 0;
+  if (!v) return "";
+  return (v / 1024 / 1024).toFixed(1) + " MB";
+}
 
-  const acts = el("div", "acts");
-  const mk = (label, text, kind) => {
-    const button = el("button", kind || "", label);
-    button.addEventListener("click", () => copy(text, label, button));
-    acts.appendChild(button);
-  };
-  mk("复制仓库地址", repo.htmlUrl, "main");
-  mk("复制 clone 命令", repo.cloneCmd);
-  mk("复制加速 clone", repo.proxyCloneCmd);
-  mk("复制加速 zip", repo.proxyArchiveUrl);
-  mk("复制 README", repo.proxyReadmeUrl);
-  mk("复制 Releases", repo.releasesUrl);
-  node.appendChild(acts);
-  return node;
+function setBadge(bv, text, tone) {
+  const card = state.cards.get(bv);
+  if (!card) return;
+  const badge = card.querySelector(".badge");
+  if (!badge) return;
+  badge.textContent = text;
+  badge.className = "badge" + (tone ? " " + tone : "");
+}
+
+async function copy(text, label, btn) {
+  if (!text) return;
+  try {
+    await invoke("copy_text", { text });
+    if (btn) flash(btn, "已复制");
+    if (label) console.log("copied", label);
+  } catch (err) {
+    try {
+      if (legacyCopy(text)) {
+        if (btn) flash(btn, "已复制");
+        return;
+      }
+    } catch (_) {
+      /* ignore */
+    }
+    els.fallbackText.value = text;
+    els.fallback.hidden = false;
+    els.fallbackText.focus();
+    els.fallbackText.select();
+  }
+}
+
+function flash(btn, text) {
+  if (!btn.dataset.old) btn.dataset.old = btn.textContent;
+  btn.textContent = text;
+  btn.disabled = true;
+  setTimeout(() => {
+    btn.textContent = btn.dataset.old || text;
+    btn.disabled = false;
+  }, 1100);
+}
+
+function legacyCopy(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(ta);
+  return ok;
+}
+
+function setTab(tab) {
+  state.tab = tab;
+  els.tabs.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  els.order.hidden = tab !== "keyword";
+}
+
+function renderErrors(list) {
+  const arr = (list || []).filter(Boolean);
+  if (!arr.length) {
+    els.errors.hidden = true;
+    els.errors.textContent = "";
+    return;
+  }
+  els.errors.hidden = false;
+  els.errors.textContent = arr.join("\n");
+}
+
+function renderCandidates(result) {
+  els.cands.textContent = "";
+  const cands = result.candidates || [];
+  const user = result.user || null;
+  if (state.mode !== "up" || !cands.length) {
+    els.cands.hidden = true;
+    return;
+  }
+  els.cands.hidden = false;
+  cands.forEach((c) => {
+    const btn = document.createElement("button");
+    btn.className = "cand" + (user && user.mid === c.mid ? " active" : "");
+    btn.textContent = c.name + " · " + fmtCount(c.fans) + " 粉";
+    btn.title = "mid " + c.mid + " · " + c.videos + " 个稿件";
+    btn.addEventListener("click", () => loadUp(c.name));
+    els.cands.appendChild(btn);
+  });
+}
+
+function cardEl(item) {
+  const card = document.createElement("article");
+  card.className = "card";
+  card.dataset.bvid = item.bvid;
+
+  const thumb = document.createElement("div");
+  thumb.className = "thumb";
+  const img = document.createElement("img");
+  img.className = "cover";
+  img.loading = "lazy";
+  img.referrerPolicy = "no-referrer";
+  img.alt = "";
+  if (item.pic) img.src = item.pic;
+  img.addEventListener("error", () => {
+    img.classList.add("broken");
+    thumb.classList.add("broken");
+    img.remove();
+  });
+  thumb.appendChild(img);
+
+  const dur = document.createElement("span");
+  dur.className = "dur";
+  dur.textContent = fmtDuration(item.duration);
+  thumb.appendChild(dur);
+
+  const badge = document.createElement("span");
+  badge.className = "badge loading";
+  badge.textContent = "校验中…";
+  thumb.appendChild(badge);
+
+  const body = document.createElement("div");
+  body.className = "body";
+
+  const title = document.createElement("h3");
+  title.className = "title";
+  title.textContent = item.title || "(无标题)";
+  title.title = item.title || "";
+  body.appendChild(title);
+
+  const who = document.createElement("div");
+  who.className = "who";
+  const author = document.createElement("span");
+  author.textContent = item.author || "";
+  const date = document.createElement("span");
+  date.textContent = fmtDate(item.pubdate);
+  const playc = document.createElement("span");
+  playc.textContent = item.playCount ? "▶ " + fmtCount(item.playCount) : "";
+  who.append(author, date, playc);
+  body.appendChild(who);
+
+  const acts = document.createElement("div");
+  acts.className = "acts";
+
+  const play = document.createElement("button");
+  play.className = "play primary";
+  play.textContent = "播放";
+  play.addEventListener("click", () => openPlayer(item));
+
+  const sm = document.createElement("button");
+  sm.textContent = "复制神马链接";
+  sm.addEventListener("click", () => copy(item.smUrl, "sm", sm));
+
+  const orig = document.createElement("button");
+  orig.textContent = "复制原页";
+  orig.addEventListener("click", () => copy("https://www.bilibili.com/video/" + item.bvid, "orig", orig));
+
+  const bv = document.createElement("button");
+  bv.textContent = "复制 BV";
+  bv.addEventListener("click", () => copy(item.bvid, "bv", bv));
+
+  acts.append(play, sm, orig, bv);
+  body.appendChild(acts);
+
+  card.append(thumb, body);
+  return card;
 }
 
 function render(result) {
-  state.cards = result.cards || [];
-  state.repos = result.repos || [];
   state.mode = result.mode || "keyword";
+  state.items = result.items || [];
+  state.cards.clear();
   els.grid.textContent = "";
 
-  if (state.mode === "gh") {
-    const head = ["<b>GitHub 仓库</b>"];
-    if (result.keyword) head.push("搜索「" + esc(result.keyword) + "」");
-    head.push("共 <b>" + state.repos.length + "</b> 个");
-    els.meta.innerHTML = head.join("　");
-    if (!state.repos.length) els.grid.appendChild(el("div", "empty", "没搜到仓库，换个关键词，或直接输 owner/repo。"));
-    state.repos.forEach((repo) => els.grid.appendChild(buildRepoCard(repo)));
-    els.batch.hidden = state.repos.length === 0;
-    els.copyAllSm.textContent = "复制全部 clone";
-    els.copyAllDirect.textContent = "复制全部加速 zip";
-    banner((result.errors || []).filter(Boolean).join("；"));
-    return;
+  if (!state.items.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = state.mode === "up" ? "这个 UP 名下没抓到稿件，换个候选芯片试试。" : "没拿到结果，换个词再试。";
+    els.grid.appendChild(empty);
+  } else {
+    state.items.forEach((item) => {
+      const el = cardEl(item);
+      state.cards.set(item.bvid, el);
+      els.grid.appendChild(el);
+    });
   }
 
-  els.copyAllSm.textContent = "复制全部神马链接";
-  els.copyAllDirect.textContent = "复制全部直链";
+  renderErrors(result.errors);
+  renderCandidates(result);
 
-  const modeText = state.mode === "bv" ? "单条校验"
-    : state.mode === "up" ? "UP 主"
-    : "关键词";
-  const parts = ["<b>" + modeText + "</b>"];
-  if (result.user && result.user.name) {
-    parts.push("UP " + esc(result.user.name) + " · mid " + result.user.mid + " · 粉丝 " + result.user.fans);
+  if (state.mode === "up" && result.user) {
+    els.meta.textContent =
+      "UP 主 · " + result.user.name + " · mid " + result.user.mid + " · 粉丝 " + fmtCount(result.user.fans) + " · 共 " + state.items.length + " 条";
+  } else if (state.mode === "bv") {
+    els.meta.textContent = "BV 单条 · " + (state.items[0] ? state.items[0].title : "");
+  } else {
+    els.meta.textContent = "关键词「" + (result.keyword || "") + "」· 共 " + state.items.length + " 条";
   }
-  if (result.keyword) parts.push("关键词「" + esc(result.keyword) + "」");
-  parts.push("共 <b>" + state.cards.length + "</b> 条");
-  els.meta.innerHTML = parts.join("　");
-
-  if (!state.cards.length) {
-    els.grid.appendChild(el("div", "empty", "没拿到结果，换个关键词再试。"));
-  }
-  state.cards.forEach((card) => els.grid.appendChild(buildCard(card)));
-  els.batch.hidden = state.cards.length === 0;
-
-  const errors = (result.errors || []).filter(Boolean);
-  banner(errors.length ? errors.join("；") : "");
 }
 
-function esc(text) {
-  return String(text == null ? "" : text)
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+async function probeOne(item) {
+  try {
+    const res = await invoke("prepare_play", { bvid: item.bvid, page: null, force: false });
+    const play = res.play || {};
+    item.play = play;
+    if (play.available) {
+      const q = QUALITY[play.quality] || play.quality + "P";
+      const size = fmtMB(play.size);
+      setBadge(item.bvid, "直链 " + q + (size ? " · " + size : ""), "ok");
+    } else {
+      const why = (play.reason || "").replace("未登录无法取单文件直链", "仅 DASH").replace("需登录或该视频不支持直接播放", "需登录");
+      setBadge(item.bvid, why || "无直链", "bad");
+    }
+  } catch (err) {
+    setBadge(item.bvid, "未校验", "bad");
+  }
+}
+
+async function probeAll() {
+  const queue = state.items.slice();
+  let index = 0;
+  const worker = async () => {
+    while (index < queue.length) {
+      const item = queue[index++];
+      await probeOne(item);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
 }
 
 async function search() {
   if (state.busy) return;
-  const entry = els.entry.value.trim();
-  if (!entry) { els.entry.focus(); toast("先输入 BV 号 / UP 主名字 / 关键词"); return; }
-  if (!invoke) { banner("Tauri 桥接不可用：请用 bili-lite.exe 打开，不要直接双击 index.html"); return; }
-
+  const keyword = els.entry.value.trim();
+  if (!keyword) {
+    els.entry.focus();
+    return;
+  }
   state.busy = true;
   els.go.disabled = true;
-  els.progress.hidden = false;
-  banner("");
-  const source = els.source ? els.source.value : "auto";
-  els.meta.innerHTML = source === "gh"
-    ? "正在问 GitHub（直连不通会自动走镜像）…"
-    : "正在抓取并校验，每条视频要过 B 站两次接口…";
+  els.go.textContent = "搜索中…";
+  els.meta.textContent = state.tab === "up" ? "正在查 UP 主…" : "正在搜 B 站…";
   try {
-    const result = await invoke("resolve", { entry, limit: Number(els.limit.value), source });
+    const limit = Number(els.limit.value) || 8;
+    let result;
+    if (state.tab === "up") {
+      result = await invoke("search_up", { name: keyword, limit });
+    } else if (state.tab === "keyword") {
+      result = await invoke("search", { keyword, limit, order: els.order.value });
+    } else {
+      result = await invoke("search", { keyword, limit, order: "totalrank" });
+    }
     render(result);
+    await probeAll();
   } catch (err) {
-    els.grid.textContent = "";
-    els.batch.hidden = true;
-    banner(String(err));
-    els.meta.textContent = "出错了，改一下输入再试。";
+    els.meta.textContent = "";
+    render({ mode: state.tab, items: [], errors: [String(err && err.message ? err.message : err)] });
   } finally {
     state.busy = false;
     els.go.disabled = false;
-    els.progress.hidden = true;
+    els.go.textContent = "搜 索";
   }
 }
 
-function copyAll(kind) {
-  if (state.mode === "gh") {
-    if (!state.repos || !state.repos.length) { toast("还没有结果"); return; }
-    const text = kind === "sm"
-      ? state.repos.map((r) => r.cloneCmd).join("\n")
-      : state.repos.map((r) => r.proxyArchiveUrl).join("\n");
-    copy(text, kind === "sm" ? state.repos.length + " 条 clone 命令" : "全部加速 zip 链接",
-      kind === "sm" ? els.copyAllSm : els.copyAllDirect);
-    return;
+async function loadUp(name) {
+  if (state.busy) return;
+  state.busy = true;
+  els.go.disabled = true;
+  els.meta.textContent = "正在取「" + name + "」的稿件…";
+  try {
+    const limit = Number(els.limit.value) || 8;
+    const result = await invoke("up_videos_by", { name, limit });
+    const merged = Object.assign({ mode: "up", keyword: name }, result);
+    render(merged);
+    await probeAll();
+  } catch (err) {
+    els.meta.textContent = "";
+    renderErrors([String(err && err.message ? err.message : err)]);
+  } finally {
+    state.busy = false;
+    els.go.disabled = false;
   }
-  if (!state.cards.length) { toast("还没有结果"); return; }
-  let text = "";
-  if (kind === "sm") {
-    text = state.cards.map((c) => c.smUrl + "\t" + c.title).join("\n");
+}
+
+function setHint(text, bad) {
+  els.pHint.textContent = text || "";
+  els.pHint.classList.toggle("bad", !!bad);
+}
+
+function setVideoPage(res) {
+  const play = res.play || {};
+  const pages = res.pages || [];
+  state.player.play = play;
+  state.player.pages = pages;
+  state.player.smUrl = res.smUrl || "";
+  state.player.bvid = res.bvid || state.player.bvid;
+
+  els.page.textContent = "";
+  const multi = pages.length > 1;
+  els.page.hidden = !multi;
+  if (multi) {
+    pages.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = String(p.page);
+      opt.textContent = "P" + p.page + (p.part ? " · " + p.part : "");
+      if (p.page === res.currentPage) opt.selected = true;
+      els.page.appendChild(opt);
+    });
+  }
+
+  const q = QUALITY[play.quality] || (play.quality ? play.quality + "P" : "");
+  const size = fmtMB(play.size);
+  els.pmeta.textContent = [state.player.author, pages.length > 1 ? pages.length + "P" : "", q, size].filter(Boolean).join(" · ");
+
+  if (play.available && play.url) {
+    els.video.src = play.url;
+    els.video.load();
+    setHint("直链有效期约 2 小时；播不动就点右上「在神马打开」。", false);
   } else {
-    text = state.cards
-      .map((c) => (c.play && c.play.available ? c.title + "\t" + c.play.url : ""))
-      .filter(Boolean)
-      .join("\n");
-    if (!text) { toast("这批都没有单文件直链"); return; }
+    els.video.removeAttribute("src");
+    els.video.load();
+    setHint((play.reason || "这条拿不到单文件直链") + "。点「在神马打开」用神马代理播放。", true);
+    els.pSm.classList.add("primary");
   }
-  copy(text, kind === "sm" ? state.cards.length + " 条神马链接" : "全部直链", kind === "sm" ? els.copyAllSm : els.copyAllDirect);
 }
 
+async function loadPage(bvid, page, force) {
+  setHint("解析中…", false);
+  try {
+    const res = await invoke("prepare_play", { bvid, page: page || null, force: !!force });
+    setVideoPage(res);
+  } catch (err) {
+    setHint("解析失败：" + (err && err.message ? err.message : err), true);
+  }
+}
+
+async function openPlayer(item) {
+  state.player = { bvid: item.bvid, title: item.title, author: item.author, smUrl: item.smUrl, play: null, pages: [] };
+  els.ptitle.textContent = item.title || item.bvid;
+  els.pmeta.textContent = item.author || "";
+  els.player.hidden = false;
+  els.pClose.focus();
+  await loadPage(item.bvid, 1, false);
+}
+
+function closePlayer() {
+  els.video.pause();
+  els.video.removeAttribute("src");
+  els.video.load();
+  els.player.hidden = true;
+}
+
+async function refreshCookie(announce) {
+  try {
+    const res = await invoke(announce ? "reload_cookie" : "cookie_status");
+    els.cookie.textContent = res.loaded ? "cookie: 已加载 " + res.items + " 项" : "cookie: 未提供";
+    els.cookie.classList.toggle("on", !!res.loaded);
+    els.cookie.title = res.path || "";
+  } catch (_) {
+    els.cookie.textContent = "cookie: 未知";
+  }
+}
+
+/* ---------- 事件 ---------- */
+els.tabs.addEventListener("click", (event) => {
+  const btn = event.target.closest(".tab");
+  if (btn) setTab(btn.dataset.tab);
+});
 els.go.addEventListener("click", search);
-els.entry.addEventListener("keydown", (event) => { if (event.key === "Enter") search(); });
-els.copyAllSm.addEventListener("click", () => copyAll("sm"));
-els.copyAllDirect.addEventListener("click", () => copyAll("direct"));
-els.fallbackClose.addEventListener("click", () => { els.fallback.hidden = true; });
-els.fallback.addEventListener("click", (event) => { if (event.target === els.fallback) els.fallback.hidden = true; });
+els.entry.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") search();
+});
+els.limit.addEventListener("change", () => {
+  if (state.items.length) search();
+});
+els.order.addEventListener("change", () => {
+  if (state.items.length) search();
+});
+els.refreshCookie.addEventListener("click", () => refreshCookie(true));
+els.pClose.addEventListener("click", closePlayer);
+els.player.addEventListener("click", (event) => {
+  if (event.target === els.player) closePlayer();
+});
+els.page.addEventListener("change", () => {
+  loadPage(state.player.bvid, Number(els.page.value) || 1, false);
+});
+els.pCopyDurl.addEventListener("click", () => {
+  const play = state.player.play || {};
+  copy(play.url || "", "durl", els.pCopyDurl);
+});
+els.pCopySm.addEventListener("click", () => copy(state.player.smUrl, "sm", els.pCopySm));
+els.pReload.addEventListener("click", () => loadPage(state.player.bvid, Number(els.page.value) || 1, true));
+els.pSm.addEventListener("click", async () => {
+  const url = state.player.smUrl;
+  if (!url) return;
+  try {
+    await invoke("open_window", { url, title: "神马 · " + (state.player.title || state.player.bvid) });
+  } catch (err) {
+    copy(url, "sm", els.pSm);
+    setHint("应用内窗口打不开，神马链接已复制：" + (err && err.message ? err.message : err), true);
+  }
+});
+els.video.addEventListener("error", () => {
+  if (!els.video.getAttribute("src")) return;
+  setHint("这个直链播不动（可能已过期或被网络掐断）。点「在神马打开」用神马代理播放，或「重新解析」。", true);
+});
+els.fallbackClose.addEventListener("click", () => {
+  els.fallback.hidden = true;
+});
+els.fallback.addEventListener("click", (event) => {
+  if (event.target === els.fallback) els.fallback.hidden = true;
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    if (!els.fallback.hidden) els.fallback.hidden = true;
+    else if (!els.player.hidden) closePlayer();
+  }
+});
+
+refreshCookie(false);
 els.entry.focus();

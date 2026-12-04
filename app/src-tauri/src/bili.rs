@@ -1,6 +1,11 @@
-/*! B 站接口：全部走 https 直连（无需登录/Cookie），未登录单文件直链固定 360P */
+/*! B 站接口：全部走 https 直连
+ *
+ * Cookie：可选，来自 exe 同目录的 cookie.txt（或 BILI_LITE_COOKIE 指定的文件）。
+ * 未登录时单文件直链固定 360P；带 SESSDATA 时会请求更高清晰度（取不到仍回退可播放档）。
+ */
 
-use std::sync::OnceLock;
+use std::path::PathBuf;
+use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +15,7 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
 const REFERER: &str = "https://www.bilibili.com/";
 
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static COOKIE: RwLock<String> = RwLock::new(String::new());
 
 pub fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
@@ -20,6 +26,87 @@ pub fn client() -> &'static reqwest::Client {
             .build()
             .expect("build http client")
     })
+}
+
+/// cookie.txt 的位置：BILI_LITE_COOKIE 优先，否则 exe 同目录。
+pub fn cookie_path() -> Option<PathBuf> {
+    if let Some(v) = std::env::var_os("BILI_LITE_COOKIE") {
+        if !v.is_empty() {
+            return Some(PathBuf::from(v));
+        }
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("cookie.txt")))
+}
+
+fn parse_cookie_text(raw: &str) -> (String, usize) {
+    let mut pairs: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        for part in line.split(';') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            // 允许 "SESSDATA=xxx"、也允许浏览器导出里的 "SESSDATA=xxx;" 形式
+            if part.contains('=') && !part.contains(' ') {
+                pairs.push(part.to_string());
+            } else if part.contains('=') {
+                let (k, v) = part.split_at(part.find('=').unwrap());
+                let k = k.trim();
+                let v = v[1..].trim();
+                if !k.is_empty() && !k.contains(' ') {
+                    pairs.push(format!("{}={}", k, v));
+                }
+            }
+        }
+    }
+    let header = pairs.join("; ");
+    (header, pairs.len())
+}
+
+/// 重新读取 cookie.txt，返回 (是否加载到内容, 键值对数量)。
+pub fn load_cookie() -> (bool, usize) {
+    let (header, count) = match cookie_path() {
+        Some(path) => match std::fs::read(&path) {
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes);
+                parse_cookie_text(&text)
+            }
+            Err(_) => (String::new(), 0),
+        },
+        None => (String::new(), 0),
+    };
+    if let Ok(mut slot) = COOKIE.write() {
+        *slot = header.clone();
+    }
+    (!header.is_empty(), count)
+}
+
+pub fn cookie_header() -> Option<String> {
+    let slot = COOKIE.read().ok()?;
+    if slot.is_empty() {
+        None
+    } else {
+        Some(slot.clone())
+    }
+}
+
+pub fn has_cookie() -> bool {
+    cookie_header().is_some()
+}
+
+/// 有登录态时先要更高档位（服务端仍可能降回 360P）。
+pub fn preferred_qn() -> i64 {
+    if has_cookie() {
+        64
+    } else {
+        16
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -49,13 +136,20 @@ impl From<BiliError> for String {
 
 async fn fetch_json(build: impl Fn() -> reqwest::RequestBuilder) -> Result<Value, BiliError> {
     let mut last = BiliError::Net("请求失败".to_string());
+    let mut use_cookie = true;
     for attempt in 1..=3u64 {
         if attempt > 1 {
             tokio::time::sleep(Duration::from_millis(350 * attempt * attempt)).await;
         }
-        let response = match build()
+        let mut request = build()
             .header("Referer", REFERER)
-            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept", "application/json, text/plain, */*");
+        if use_cookie {
+            if let Some(cookie) = cookie_header() {
+                request = request.header("Cookie", cookie);
+            }
+        }
+        let response = match request
             .send()
             .await
         {
@@ -74,6 +168,10 @@ async fn fetch_json(build: impl Fn() -> reqwest::RequestBuilder) -> Result<Value
             }
         };
         if status.as_u16() == 412 || text.trim_start().starts_with('<') {
+            // 有些风控是 cookie 过期/异常触发的：先去掉 cookie 再试一次
+            if use_cookie && has_cookie() {
+                use_cookie = false;
+            }
             last = BiliError::Risk;
             continue;
         }
@@ -499,9 +597,9 @@ pub async fn up_videos(name: &str, limit: usize) -> Result<Vec<SearchItem>, Bili
     let mut out: Vec<SearchItem> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let target = normalize_name(name);
-    for order in ["click", "totalrank", "pubdate"] {
+    for (order, pages) in [("click", 2u32), ("totalrank", 1u32), ("pubdate", 1u32)] {
         let mut blank_pages = 0u32;
-        for page in 1..=3u32 {
+        for page in 1..=pages {
             let items = search_videos_page(name, order, page, 42).await?;
             if items.is_empty() {
                 break;
@@ -536,4 +634,66 @@ pub async fn up_videos(name: &str, limit: usize) -> Result<Vec<SearchItem>, Bili
     }
     out.truncate(limit);
     Ok(out)
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Probe {
+    pub available: bool,
+    pub quality: i64,
+    pub size: Option<i64>,
+    pub reason: Option<String>,
+}
+
+/// 分P列表：比 view 轻很多（只取 cid/page/part/duration），失败时回退 detail。
+pub async fn pagelist(bvid: &str) -> Result<Vec<PageInfo>, BiliError> {
+    let bv = bvid.to_string();
+    let value = fetch_json(|| {
+        client()
+            .get("https://api.bilibili.com/x/player/pagelist")
+            .query(&[("bvid", bv.clone())])
+    })
+    .await;
+
+    match value {
+        Ok(value) => {
+            let mut pages = Vec::new();
+            if let Some(list) = value["data"].as_array() {
+                for p in list {
+                    pages.push(PageInfo {
+                        cid: int_of(p, "cid"),
+                        page: int_of(p, "page"),
+                        part: text_of(p, "part"),
+                        duration: int_of(p, "duration"),
+                    });
+                }
+            }
+            if pages.is_empty() {
+                return detail(bvid).await.map(|d| d.pages);
+            }
+            Ok(pages)
+        }
+        Err(BiliError::NotFound) => Err(BiliError::NotFound),
+        Err(_) => detail(bvid).await.map(|d| d.pages),
+    }
+}
+
+/// 只校验「能否出直链」：pagelist + playurl 两次请求，不拉 view 大字段。
+pub async fn probe_play(bvid: &str) -> Result<Probe, BiliError> {
+    let pages = pagelist(bvid).await?;
+    let cid = pages.first().map(|p| p.cid).unwrap_or(0);
+    if cid == 0 {
+        return Ok(Probe {
+            available: false,
+            quality: 0,
+            size: None,
+            reason: Some("拿不到 cid，可能视频不存在".to_string()),
+        });
+    }
+    let play = play(bvid, cid, preferred_qn()).await?;
+    Ok(Probe {
+        available: play.available,
+        quality: play.quality,
+        size: play.size,
+        reason: play.reason,
+    })
 }

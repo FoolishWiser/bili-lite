@@ -5,13 +5,23 @@
 [![stars](https://img.shields.io/github/stars/FoolishWiser/bili-lite)](https://github.com/FoolishWiser/bili-lite/stargazers)
 
 **下载**：[绿色版 bili-lite.exe](https://github.com/FoolishWiser/bili-lite/releases/latest/download/bili-lite.exe) ·
-[安装包](https://github.com/FoolishWiser/bili-lite/releases/latest/download/bili-lite_0.1.1_x64-setup.exe) ·
-[全部 release](https://github.com/FoolishWiser/bili-lite/releases/latest)
+[安装包](https://github.com/FoolishWiser/bili-lite/releases/latest/download/bili-lite_0.2.0_x64-setup.exe) ·
+[自带运行时完整包](https://github.com/FoolishWiser/bili-lite/releases/latest)
 
-> 机房 / 弱网环境专用。应用只做三件事：**抓取、校验、复制链接**。播放交给浏览器或神马代理中间页。
-> 所有按钮都只把链接写进剪贴板 —— 不会弹播放器、不会调外部程序、不会内嵌整个 B 站网页。
+> 机房 / 弱网环境专用。应用只做三件事：**搜索、校验、复制链接**。
+> 不内嵌整个 B 站网页，也不替你装浏览器 —— 找到的链接你可以粘到任何浏览器里播。
 
-![界面截图](docs/screenshot.png)
+## 0.2.0 有什么不一样
+
+| 变化 | 说明 |
+| --- | --- |
+| **分栏搜索** | 顶部三栏：**B站搜索**（默认）/ **找关键词** / **找UP**。不再猜你输入的是人名还是关键词 |
+| **只校验直链** | 从「视频可见性 + 直链 + 神马收录」三路校验，减到只发 `pagelist` + `playurl` 两个请求：卡片先出、徽章后补 |
+| **应用内播放** | 卡片上的「▶ 播放」直接在应用里播单文件直链（无弹幕、无推荐、无广告）；多 P 可切分 P |
+| **神马窗口** | 「神马代理」按钮在应用内开第二个窗口加载神马中间页；失败时回落系统浏览器 |
+| **cookie.txt** | 读取 exe 同目录的 `cookie.txt`，登录后能拿到 720P 直链（游客只有 360P） |
+| **数据只在 %TEMP%** | 不建本地数据文件夹、不写日志、不留历史；WebView2 缓存固定在 `%TEMP%\bili-lite\EBWebView` |
+| **自带运行时版** | 额外提供内含 WebView2 固定版本的完整包，给没装 Edge 运行时的机房电脑用 |
 
 ## 它解决什么问题
 
@@ -20,143 +30,152 @@
 | 方式 | 链接形态 | 结果 |
 | --- | --- | --- |
 | 神马中间页 | `page.sm.cn/blm/node-page-new-995/index?h=www.bilibili.com&id=26_<md5>` | 可播，画质由神马侧代理，页面只有播放器 |
-| 单文件直链 | `upos-sz-*.bilivideo.com/.../*.mp4` | 360P，无 Referer / 无 Cookie 也能播，2 小时后过期 |
+| 单文件直链 | `upos-sz-*.bilivideo.com/.../*.mp4` | 360P（登录后 720P），无 Referer / 无 Cookie 也能播，约 2 小时后过期 |
 | 纯净播放器 | `player.bilibili.com/player.html?bvid=...` | 只加载 core.js，比原页轻很多 |
 
 两个关键结论：
 
-- 神马 id **可以离线算**：`id = "26_" + md5("https://www.bilibili.com/video/<BV>")`。所以哪怕神马搜索页抓不到，也能直接给出链接；是否收录打开就知道（未收录是空壳页）。
-- 未登录时 B 站把单文件直链（`fnval=0`）固定降回 **360P**；480P 以上只有 DASH 分片（音视频分离、多请求），弱网反而更卡。所以本工具只取单文件 360P。
+- 神马 id **可以离线算**：`id = "26_" + md5("https://www.bilibili.com/video/<BV>")`。哪怕神马搜索页抓不到也能直接给出链接；是否收录打开就知道（未收录是空壳页）。
+- 未登录时 B 站把单文件直链（`fnval=0`）固定降回 **360P**；480P 以上只有 DASH 分片（音视频分离、多请求），弱网反而更卡。所以默认只取单文件 360P，有 cookie 时尝试 720P。
 
-## 功能
+## 三个搜索栏
 
-输入框支持四种东西，回车即搜：
+| 栏位 | 你输入什么 | 拿到什么 | 请求量 |
+| --- | --- | --- | --- |
+| **B站搜索**（默认） | 任意关键词，或 BV 号 | 综合排序前 N 条视频卡片 | 1 次搜索 + 每条 2 个校验请求 |
+| **找关键词** | 关键词 | 视频搜索，可另选排序（综合 / 最新 / 最多播放） | 同上 |
+| **找UP** | UP 主名字（可写一半，如「子文」） | 候选 UP 主芯片 + 选中那位的投稿列表 | 1 次用户搜索 + 1~4 次视频搜索 + 校验 |
 
-| 输入 | 行为 |
+- 三栏都支持直接粘 **BV 号**（如 `BV1YPgh6TEWH`）→ 变成单条卡片，不取直链（省流量）。
+- **找UP** 的排序规则：用户搜索结果按「名字分 + 粉丝量级」排序并跳过 0 投稿账号，取前 4 个候选；某个候选名下没搜到投稿时自动换下一个，并提示可改用关键词搜索。
+- 关键词搜视频按「最热 → 综合 → 最新」翻页：B 站 space 接口有风控（412 / -352），而「最新」排序会被「提到 TA 的小号」挤出前几页，所以三种排序都试。
+
+## 校验徽章
+
+每条视频卡片右下先显示「校验中…」，随后逐个变成：
+
+| 徽章 | 含义 |
 | --- | --- |
-| `BV1YPgh6TEWH` | 单条校验：标题、UP 主、时长、直链可用性、神马链接 |
-| `小潮院长` / `子文` / `子文又饿了` | **自动识别 UP 主**（模糊匹配，「子文」会落到粉丝最多的「子文又饿了」），只给 TA 的投稿 |
-| `美国盒饭` / `盒饭` | 关键词搜视频 |
-| `tauri-apps/tauri` / `https://github.com/...` | GitHub 仓库卡片（附加能力，见下） |
+| `直链 360P · 25.1 MB` | 能拿到单文件直链，可直接播 / 复制 |
+| `直链 720P · 88 MB` | 有 cookie.txt 且服务端给了 720P |
+| `仅 DASH` | 只有音视频分离的分片，本工具不下载 |
+| `需登录` | 服务端要求登录（常见于高画质、部分番剧） |
+| `未校验` | 关闭了自动校验，或校验超时 / 被风控 |
 
-显式语法（避免歧义）：
+并发 3 条、每条之间留间隔，避免触发 B 站 412。
 
-- `up:子文` —— 强制当 UP 主，不做关键词搜索
-- `kw:子文` —— 强制当关键词，不解析 UP 主
-- `子文!` —— 结尾感叹号等价于强制 UP
+## 按钮 = 复制（或应用内播）
 
-匹配是**严格**的：一旦识别成 UP 主，返回的就是 TA 的投稿；名下确实没有视频投稿时，会提示「改成关键词请加 kw:」，而不是偷偷退化成关键词搜索把别人的视频塞给你。反过来，关键词搜索时如果 B 站有个同名 UP 主，结果里会附带提示「想只看 TA 就输 up:名字」。
+- **▶ 播放** —— 应用内播放该条直链；多 P 视频先在卡片下拉里选 P
+- **神马代理** —— 应用内新窗口打开神马中间页（失败回落系统浏览器）
+- **复制神马链接 / 复制直链 / 复制原页 / 复制 BV** —— 只写剪贴板，不打开任何窗口
+- 顶部批量：**复制全部神马链接** / **复制全部直链**（每行「标题 \t 链接」）
 
-判断一个词到底是「UP 主名字」还是「关键词」，靠三道闸（都在 `app/src-tauri/src/commands.rs` + `bili.rs`）：
+## cookie.txt（可选）
 
-1. **名字分 + 人气分**：名字完全相同 1000 分、互相包含 860/820 分，再加上粉丝量级（每 10 倍 +10 分，上限 +60）。所以输入「子文」不会落到粉丝 5 的同名小号上，而是落到「子文又饿了」。
-2. **有没有投稿**：B 站用户搜索里 `videos == 0` 的账号直接跳过，候选依次最多试 4 个（第一个没稿件就换下一个）。
-3. **作者占比**（最热排序的一次视频搜索）：UP 主的名字搜出来几乎全是 TA 自己的稿件（实测「小潮院长」41/42、「子文」40/42），而「盒饭」这种关键词作者五花八门 → 走关键词搜索。命中一半以上才当 UP 主。
+把 B 站 cookie 写到 **exe 同目录**的 `cookie.txt`（UTF-8），启动时自动读取，界面右上角显示「cookie: 已加载 N 项」，点刷新图标可重新读。支持三种写法：
 
-UP 主的投稿列表按「最热 → 综合 → 最新」三种排序依次翻页按作者过滤：B 站 space 接口有风控（412 / -352），关键词搜索在「最新」排序下会被「提到 TA 的小号」挤出前几页（实测「小潮院长」按最新前 4 页 0 条命中，按最热第 1 页 41/42 命中）。
+```
+SESSDATA=xxxxxxxx; bili_jct=yyyyyyyy; buvid3=zzzz
+```
 
-每条视频都现场过接口：`view`（是否可见）、`playurl`（能否拿到单文件直链），卡片上标出「直链 360P · 25.1 MB」「神马已收录」，拿不到的会灰掉并写明原因。多 P 视频卡片里有「分P」下拉框，切换后直链自动跟着切（神马中间页只支持单 P，会标注「神马仅 P1 可推导」）。
+```
+# 一行一个 key=value
+SESSDATA=xxxxxxxx
+bili_jct=yyyyyyyy
+```
 
-### 按钮 = 复制
+也可以把浏览器「复制为 cURL」里的整段 Cookie 贴进来。cookie 只存在内存、只发给 `api.bilibili.com`，不写日志、不在界面上显示值。想回游客模式就删掉文件再点刷新。
 
-卡片上的按钮全部只复制：
+## 安装
 
-- **神马代理播放**（首选，弱网最稳）
-- **直链**、**纯净播放器**、**原页**、**BV 号**
-- 顶部批量：**复制全部神马链接** / **复制全部直链**（`标题\t链接`，可直接丢给下载器）
+1. **绿色版**：下载 `bili-lite.exe` 双击即用（要求系统已有 WebView2 运行时 —— 装过新版 Edge 的 Win10 / Win11 一般都有）。
+2. **安装包**：`bili-lite_0.2.0_x64-setup.exe`，按当前用户安装，不写系统目录。
+3. **自带运行时版**：解压后目录结构如下，双击 `bili-lite.exe` 即可，在没有 WebView2 的机器上也能跑：
 
-复制失败时（剪贴板被占用）会弹出一个只读文本框，手动 Ctrl+C 即可。
+   ```
+   bili-lite\
+   ├─ bili-lite.exe
+   ├─ cookie.txt      （可选，自己建）
+   └─ runtime\WebView2\msedgewebview2.exe …（WebView2 固定版 157.0.4341.60，约 680MB）
+   ```
 
-### GitHub（附加能力）
+运行时选择顺序：exe 同目录 `runtime/WebView2/msedgewebview2.exe` 存在就用它（等价于设置 `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`），否则用系统已安装的运行时。两者都没有时启动会报「WebView2 初始化失败」，并提示装运行时或换自带版。
 
-输入 `owner/repo` 或仓库链接，或把数据源切到 GitHub 后搜关键词，会出仓库卡片：仓库地址、`git clone`、加速 clone（`gh-proxy.com`）、加速 zip、README、Releases —— 同样只复制。
+## 数据与隐私
 
-> 国内直连 `api.github.com` 经常不通，工具会**自动回退到 gh-proxy 镜像**；本机实测直连被拦时镜像 200 可用。
-
-## 安装 / 运行
-
-两种方式，任选：
-
-1. **绿色版**：下载 release 里的 `bili-lite.exe`，双击即用（约 7.6 MB，不需要安装）。
-2. **安装包**：`bili-lite_0.1.0_x64-setup.exe`（约 3.9 MB，NSIS，装到当前用户，带 WebView2 引导）。
-
-系统要求：Windows 10/11 x64，依赖 **WebView2 Runtime**（Win10/11 一般自带；缺的话装安装包会自动补）。
+- 唯一会写盘的地方是 WebView2 的用户数据目录：`%TEMP%\bili-lite\EBWebView`（可用环境变量 `BILI_LITE_DATA_DIR` 覆盖，排障用）。
+- 不写日志、不写历史、不建 AppData 文件夹、不收集任何信息。
+- 查询缓存只在内存里，30 分钟过期，退出即消失。
+- 所有请求只发往 `api.bilibili.com`、`page.sm.cn`、`*.bilivideo.com`。
 
 ## 从源码构建
 
-需要 Rust stable（msvc）、VS BuildTools（MSVC + Windows SDK）、Node.js。
+需要 Rust（stable）、Node.js、VS Build Tools（MSVC 链接器）：
 
-```bat
-:: 国内建议先配 crates 镜像
-:: %USERPROFILE%\.cargo\config.toml
-:: [source.crates-io]
-:: replace-with = "rsproxy-sparse"
-:: [source.rsproxy-sparse]
-:: registry = "sparse+https://rsproxy.cn/index/"
-
+```bash
 cd app
 npm install
 npm run tauri build
 ```
 
-> 编译期要 MSVC 的 `cl.exe`：请在**已 call vcvars64.bat 的 cmd** 里执行，否则 cc-rs 编译 C 依赖会报 `cl: 命令行 error D8050`。
+国内建议先换 crates 镜像（`%USERPROFILE%\.cargo\config.toml`）：
 
-产物：
+```toml
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+```
 
-- `app/src-tauri/target/release/bili-lite.exe`
-- `app/src-tauri/target/release/bundle/nsis/bili-lite_0.1.0_x64-setup.exe`
+两个已知坑：
 
-自检（不开窗口，直接验 8 条链路：md5 推导 / view / playurl / 搜索 / UP 解析 / UP 投稿过滤 / GitHub 搜索 / GitHub 单仓库）：
+- **D8050**：直接 `cargo build` 时 cc-rs 调 `cl.exe` 可能报「未能将命令行放入调试记录中」。把命令放进「先 `call vcvars64.bat` 再 cargo」的 bat 里跑即可。
+- `#[tauri::command]` 不能放在 crate 根模块（tauri-macros 会生成重复宏），命令都放在 `src/commands.rs`。
 
-```bat
-cd app\src-tauri
+自检（不需要 GUI）：
+
+```bash
+cd app/src-tauri
 cargo run --bin bili-lite-selftest
 ```
+
+八项：神马 id 推导 / cookie 状态 / view / pagelist / probe_play / search / bili_user / up_videos。
 
 ## 目录
 
 ```
-app/
-  src/                  前端（原生 HTML/CSS/JS，无框架、无打包器）
-  src-tauri/
-    src/lib.rs          入口：命令注册 + WebView2 数据目录退避
-    src/commands.rs     命令层：入口判定、UP 匹配、并发编排
-    src/bili.rs         B 站接口（view / search / bili_user / playurl）
-    src/github.rs       GitHub 接口（直连 → gh-proxy 镜像回退）
-    src/md5sm.rs        神马 id 离线推导
-    src/state.rs        内存缓存（30 分钟）
-    src/bin/selftest.rs 八链路自检
-legacy/                 最早的 PowerShell 版（生成 HTML 卡片页），仅作参考
+app/                   Tauri 工程
+  src/                 前端（index.html / app.js / style.css）
+  src-tauri/src/       Rust：bili.rs（B站接口）、commands.rs（命令）、lib.rs（窗口/数据目录）
+  src-tauri/src/bin/   selftest
+dist/                  构建产物（exe + 安装包）
+legacy/                0.1.x 的 PowerShell 版（已弃用，留作参考）
 ```
 
 ## 已知限制
 
-- 未登录直链只有 360P；要更高画质得登录，本工具不做登录（也不碰 Cookie）。
-- 直链 2 小时过期，过期重新点一次即可。
-- 神马中间页只支持单 P。
-- B 站搜索接口有风控：连续快速请求会返回 412。工具内已做重试（3 次退避）与分批（每批 3 条、间隔 250ms）；仍报风控就等十几秒。
-- 付费、地区限制、仅 DASH 的视频拿不到单文件直链，卡片会显示「直链不可用」，此时用神马或纯净播放器。
-- UP 匹配是启发式（精确 → 包含 → 字符重合 + 粉丝量级 + 作者占比），极端名字（纯符号、超长、跟关键词撞车）仍可能判错，用 `up:` / `kw:` 兜底。
-
-## 运行环境与数据目录
-
-- WebView2 用户数据目录优先 `%LOCALAPPDATA%\bili-lite\EBWebView`；不可写时自动退到 exe 同目录 `bili-lite-data`，再退到 `%TEMP%\bili-lite-data`，可用 `BILI_LITE_DATA_DIR` 指定。
-- Windows 上 Tauri 会强制指定 WebView2 data directory；目录建不出来会报 `拒绝访问 (os error 5)`，能建但 WebView2 起不来会报 `0x8000FFFF 灾难性错误`。多候选退避就是为这两种情况准备的。
+- 未登录只有 360P（单文件直链上限）；720P 需要 cookie.txt 且该视频对游客开放。
+- 直链约 2 小时后过期，过期就再点一次「复制直链」。
+- 神马中间页只支持**单 P 已收录**视频：多 P 只有 P1 能这样推导，未收录是空壳页。
+- 高并发 / 频繁操作会被 B 站风控（412），工具已做串行 + 间隔，仍建议一次别搜太多次。
+- 不支持番剧 / 付费内容（需要大会员与登录态）。
+- 自带运行时版体积较大：解压约 680MB、压缩包约 300MB。装过新版 Edge 的机器用绿色版即可，只有确实没有 WebView2 的机房电脑才需要完整包。
 
 ## 排障
 
 | 现象 | 处理 |
 | --- | --- |
-| 双击没反应 | 用 cmd 跑 `bili-lite.exe` 看 stderr，多半是数据目录不可写 |
-| 封面不显示 | 封面来自 `i0/i1/i2.hdslb.com`，被拦时显示占位 ▶，不影响链接 |
-| 全部「B站风控校验」 | 接口风控是 IP 级短时封禁，等十几秒 |
-| GitHub 全部失败 | 直连与镜像都不通；多半是网络完全断外网 |
-| 复制提示失败 | 弹窗给出链接文本，手动 Ctrl+C |
+| 启动报「WebView2 初始化失败」 | 装 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，或改用自带运行时版 |
+| 启动报「目录不可写」 | 设置 `BILI_LITE_DATA_DIR` 指向一个可写目录再启动 |
+| 卡在「校验中…」 | 弱网或风控，等一会儿点单条重试；也可关掉自动校验 |
+| 搜不到想看的 UP | 换「找UP」栏，或输入完整名字 |
+| 复制失败 | 会弹出只读输入框，手动 Ctrl+C |
 
 ## 免责声明
 
-仅供个人在弱网环境观看已公开视频使用。工具不破解、不下载付费内容、不绕过登录，只拼接公开接口与公开的代理中间页链接。请遵守 B 站用户协议与当地法律。
+本工具仅用于个人学习与弱网环境下的播放便利，所有内容版权归哔哩哔哩及原作者所有。请勿用于批量抓取、二次分发或任何商业用途。
 
 ## License
 
-MIT
+MIT © 2026 FoolishWiser
