@@ -6,7 +6,8 @@
 
 **下载**：[绿色版 bili-lite.exe](https://github.com/FoolishWiser/bili-lite/releases/latest/download/bili-lite.exe) ·
 [安装包](https://github.com/FoolishWiser/bili-lite/releases/latest/download/bili-lite_0.2.0_x64-setup.exe) ·
-[自带运行时完整包](https://github.com/FoolishWiser/bili-lite/releases/latest)
+[自带运行时单文件 exe](https://github.com/FoolishWiser/bili-lite/releases/latest/download/bili-lite-bundled-0.2.0.exe) ·
+[自带运行时 zip 目录版](https://github.com/FoolishWiser/bili-lite/releases/latest/download/bili-lite-bundled-0.2.0.zip)
 
 > 机房 / 弱网环境专用。应用只做三件事：**搜索、校验、复制链接**。
 > 不内嵌整个 B 站网页，也不替你装浏览器 —— 找到的链接你可以粘到任何浏览器里播。
@@ -91,7 +92,8 @@ bili_jct=yyyyyyyy
 
 1. **绿色版**：下载 `bili-lite.exe` 双击即用（要求系统已有 WebView2 运行时 —— 装过新版 Edge 的 Win10 / Win11 一般都有）。
 2. **安装包**：`bili-lite_0.2.0_x64-setup.exe`，按当前用户安装，不写系统目录。
-3. **自带运行时版**：解压后目录结构如下，双击 `bili-lite.exe` 即可，在没有 WebView2 的机器上也能跑：
+3. **自带运行时单文件 exe**：`bili-lite-bundled-0.2.0.exe`（约 213MB），双击后自解压到 `%TEMP%\bili-lite-sfx\0.2.0` 并启动 —— 首次约 10 秒，之后复用同一份解压结果；机器上没有 WebView2 也能跑。
+4. **自带运行时 zip 目录版**：`bili-lite-bundled-0.2.0.zip`（约 300MB），解压后目录结构如下，双击 `bili-lite.exe` 即可：
 
    ```
    bili-lite\
@@ -160,7 +162,7 @@ legacy/                0.1.x 的 PowerShell 版（已弃用，留作参考）
 - 神马中间页只支持**单 P 已收录**视频：多 P 只有 P1 能这样推导，未收录是空壳页。
 - 高并发 / 频繁操作会被 B 站风控（412），工具已做串行 + 间隔，仍建议一次别搜太多次。
 - 不支持番剧 / 付费内容（需要大会员与登录态）。
-- 自带运行时版体积较大：解压约 680MB、压缩包约 300MB。装过新版 Edge 的机器用绿色版即可，只有确实没有 WebView2 的机房电脑才需要完整包。
+- 自带运行时版体积较大：解压约 680MB、单文件 exe 约 213MB、zip 约 300MB。单文件 exe 首次启动会把运行时解压到 `%TEMP%\bili-lite-sfx`，关掉应用后可手动删除。装过新版 Edge 的机器用绿色版即可，只有确实没有 WebView2 的机房电脑才需要完整包。
 
 ## 排障
 
